@@ -229,13 +229,12 @@ export function duelUI({send,login,logout,roster,equipmentEditor,selectedAthlete
       return
     }
     const rules = {
-      ban:'双方各暗禁 1 人 · 撞禁算 1 人 · '+(bp.bestOf===5?'前四局生效':'整场生效'),
-      pick:'轮流选人 · 每次确认 1 人 · 双方阵容不重复',
+      ban:'双方各暗禁 1 人 · 撞禁算 1 人 · 整场生效',
+      pick:bp.bestOf===5?'前四轮双方不重复 · 第五轮可选对手已选角色 · 己方不重复':'轮流选人 · 每次确认 1 人 · 双方阵容不重复',
       order:'点击两张卡片交换出场顺序 · 对手和观众看不到你的排序',
-      decider:'局分 2 ∶ 2 · 全部角色可选 · 允许重复和同角色对阵',
     }
     screen('bp',rules[bp.stage])
-    text('lobbyTitle','BO'+bp.bestOf+' · '+({ban:'赛前禁用',pick:'轮流选人',order:'保密排阵',decider:'决胜局盲选'})[bp.stage])
+    text('lobbyTitle','BO'+bp.bestOf+' · '+({ban:'赛前禁用',pick:'轮流选人',order:'保密排阵'})[bp.stage])
     timer=draft.open(pair)
   }
   function paired(data) {
@@ -266,7 +265,7 @@ export function duelUI({send,login,logout,roster,equipmentEditor,selectedAthlete
     if(data.profile) {
       me=data.profile
       // Earlier hosts use an incompatible per-game draft or ignore bestOf.
-      $('ratedFormats').hidden=data.rankedBP!==2
+      $('ratedFormats').hidden=data.rankedBP!==3
       if ($('ratedFormats').hidden) {
         bestOf=1
         text('rankedFormatHint','按实力匹配 · 计入积分')
@@ -364,7 +363,7 @@ export function duelUI({send,login,logout,roster,equipmentEditor,selectedAthlete
     text('rankedFormatHint', bestOf===1 ? '按实力匹配 · 计入积分' :
       (bestOf===3?'三局两胜':'五局三胜')+' · 各禁 1 人')
     status(bestOf===1?'单局盲选 · 11 分制':bestOf===3?'赛前各禁 1 人，轮流各选 3 人，再保密排阵。':
-      '赛前各禁 1 人，轮流各选 4 人并保密排阵。2∶2 时全角色盲选，可重复。')
+      '赛前各禁 1 人，轮流各选 5 人并保密排阵。第五轮可选对手已选角色。')
   }
   $('findRated').onclick=()=>{if(pending())send('queue','rated',null,bestOf)}
   $('createRoom').onclick=()=>{if(pending())send('create')}

@@ -25,8 +25,8 @@ function fixture() {
   function pick(room) {
     const { bp, players } = room
     const teams = [
-      ['ma', 'fan', 'heart', 'liuge'],
-      ['waixie', 'captain', 'dazuo', 'gibbon'],
+      ['ma', 'fan', 'heart', 'liuge', 'captain'],
+      ['waixie', 'captain', 'dazuo', 'gibbon', 'ma'],
     ]
     players[0].send('ban', 'gojo')
     players[1].send('ban', 'sukuna')
@@ -34,7 +34,7 @@ function fixture() {
       const seat = bp.next
       const id = teams[seat][bp.picks[seat].length]
       players[seat].send('pick', id, { turn: bp.turn })
-      assert.ok(bp.picks[seat].includes(id))
+      assert.equal(bp.picks[seat].at(-1), id)
     }
   }
   function play(room) {
@@ -43,7 +43,6 @@ function fixture() {
       pick(room)
       players.forEach((p, i) => p.send('order', bp.picks[i]))
     }
-    if (bp.stage === 'decider') players.forEach((p) => p.send('decider', 'gojo'))
     if (!room.showdown)
       for (const p of players) p.send('lockEquipment', null, { equipment: normalizeEquipment() })
     assert.equal(room.showdown, 4.6)
@@ -123,7 +122,7 @@ test('only the current picker can commit one legal, fresh pick after simultaneou
   assert.deepEqual(b.last('bp').picks, [['ma'], ['fan', 'heart']])
 })
 
-test('two different bans leave nine players for eight exclusive picks, then both orders stay private', () => {
+test('both fifth picks can cross teams and lead off after two distinct bans without disclosing either order', () => {
   const { pair, pick, lobby } = fixture()
   const room = pair(5),
     {
@@ -132,10 +131,13 @@ test('two different bans leave nine players for eight exclusive picks, then both
     } = room
   pick(room)
   assert.equal(bp.stage, 'order')
-  assert.equal(bp.available().length, 1)
+  assert.deepEqual(
+    bp.picks.map((team) => team.length),
+    [5, 5],
+  )
   assert.equal(new Set(bp.picks.flat()).size, 8)
   const [x, y] = bp.picks.map((team) => team.slice().reverse())
-  for (const invalid of [null, {}, x.slice(1), [x[0], ...x.slice(0, 3)], y, ['gojo', ...x.slice(1)]]) {
+  for (const invalid of [null, {}, x.slice(1), [x[0], ...x.slice(0, 4)], y, ['gojo', ...x.slice(1)]]) {
     a.send('order', invalid)
     assert.equal(bp.confirmed[0], false)
   }
@@ -181,17 +183,16 @@ for (const [bestOf, winners, gain] of [
       for (const [i, winner] of winners.entries()) {
         assert.equal(room.first, first ^ i % 2)
         if (i === 4) {
-          assert.equal(room.bp.stage, 'decider')
-          assert.equal(room.bp.available().length, 11)
-          const before = b.log.length
-          a.send('decider', 'gojo')
-          assert.equal(b.log.length, before)
-          assert.equal(b.last('bp').selected, null)
-          a.send('decider', 'fan')
+          assert.deepEqual(room.bp.series.wins, [2, 2])
+          assert.ok(room.showdown)
+          assert.equal(a.last('bp').scores.length, 0)
         }
         play(room)
         assert.deepEqual(room.bp.bans, ['gojo', 'sukuna'])
-        assert.deepEqual(room.locked, i === 4 ? ['gojo', 'gojo'] : room.bp.orders.map((team) => team[i]))
+        assert.deepEqual(
+          room.locked,
+          room.bp.orders.map((team) => team[i]),
+        )
         assert.deepEqual(
           a.last('showdown').players.map((p) => p.athleteId),
           room.locked,
@@ -226,7 +227,7 @@ for (const [bestOf, winners, gain] of [
           assert.equal(viewer.last('audience').seats[6], '观众')
           assert.equal(room.breakTime, 0)
           assert.equal(a.log.filter((p) => p.paired).length, 1)
-          assert.ok(i === 3 ? room.bp.stage === 'decider' : room.showdown > 0)
+          assert.ok(room.showdown > 0)
         }
       }
       assert.equal(viewer.last('watching').bestOf, bestOf)
@@ -304,11 +305,15 @@ test('timers handle each turn separately, preserve custom emotes and honor the l
       players: [a, b],
     } = room
   lobby.tick(21, 1)
-  for (let turn = 0; turn < 8; turn++) {
+  for (let turn = 0; turn < 10; turn++) {
     assert.equal(bp.turn, turn)
     lobby.tick(21, 1)
   }
   assert.equal(bp.stage, 'order')
+  for (const team of bp.picks) {
+    assert.equal(new Set(team).size, 5)
+    assert.ok(team.every((id) => !bp.bans.includes(id)))
+  }
   const order = bp.picks[0].slice().reverse()
   a.send('arrange', order)
   lobby.tick(46, 2)
@@ -369,17 +374,15 @@ test('failed reviews follow each player across games, including changes to and f
     lobby.tick(61, 1)
   }
   assert.deepEqual(room.bp.spent, [3, 2])
-  for (const p of room.players) p.send('decider', 'captain')
   play(room)
-  assert.deepEqual(room.game.state(0).credits, [2, 3])
-  assert.deepEqual(room.game.state(1).credits, [3, 2])
+  assert.deepEqual(room.game.state(0).credits, [0, 3])
+  assert.deepEqual(room.game.state(1).credits, [3, 0])
 })
 
-test('disconnecting during a break, VS, or deciding blind pick keeps the winner on the final result', () => {
-  for (const stage of ['play', 'break', 'vs', 'decider', 'equipment', 'final', 'admin']) {
+test('disconnecting during a break or VS keeps the winner on the final result', () => {
+  for (const stage of ['play', 'break', 'vs', 'final', 'admin']) {
     const { lobby, pair, play, win } = fixture()
-    const deciding = stage === 'decider' || stage === 'equipment'
-    const room = pair(deciding ? 5 : 3),
+    const room = pair(3),
       [a, b] = room.players
     play(room)
     if (stage !== 'play') win(room, 0)
@@ -388,15 +391,6 @@ test('disconnecting during a break, VS, or deciding blind pick keeps the winner 
       if (stage === 'final') {
         play(room)
         win(room, 0, false)
-      }
-      if (deciding) {
-        for (const winner of [1, 0, 1]) {
-          play(room)
-          win(room, winner)
-          lobby.tick(61, 1)
-        }
-        if (stage === 'equipment') for (const p of room.players) p.send('decider', 'ma')
-        assert.equal(room.bp.stage, stage)
       }
     }
     if (stage === 'admin') {
@@ -417,3 +411,67 @@ test('disconnecting during a break, VS, or deciding blind pick keeps the winner 
     }
   }
 })
+
+test('BO5 picks 9 and 10 both exclude own roster and bans but may take any rival, even pick 9', () => {
+  const { pair } = fixture()
+  const { bp, players } = pair(5)
+  players[0].send('ban', 'gojo')
+  players[1].send('ban', 'sukuna')
+  for (let turn = 0; turn < 10; turn++) {
+    const seat = bp.next,
+      p = players[seat],
+      rival = bp.picks[1 - seat]
+    const { available, crossPick } = p.last('bp')
+    assert.equal(crossPick, turn >= 8)
+    assert.equal(available.length, turn < 8 ? 9 - turn : 5)
+    for (const id of [...bp.bans, ...bp.picks[seat], ...(turn < 8 ? rival : [])]) {
+      assert.ok(!available.includes(id))
+      p.send('pick', id, { turn })
+      assert.equal(bp.turn, turn)
+    }
+    if (turn >= 8) assert.ok(rival.every((id) => available.includes(id)))
+    const id = turn === 9 ? rival.at(-1) : available.find((id) => !rival.includes(id))
+    p.send('pick', id, { turn })
+    assert.equal(bp.turn, turn + 1)
+  }
+  assert.equal(bp.picks[0][4], bp.picks[1][4])
+  assert.equal(bp.stage, 'order')
+})
+
+for (const duringVS of [false, true])
+  test(
+    'admin kick cancels an unrated interruption during ' +
+      (duringVS ? 'later VS' : 'intermission') +
+      ' and permits requeue',
+    () => {
+      const { pair, play, win, lobby, store, client } = fixture()
+      const room = pair(3),
+        [a, b] = room.players
+      b.close = () => {
+        b.readyState = 3
+      }
+      play(room)
+      win(room, 0)
+      a.send('nextGame', null, { round: 1 })
+      if (duringVS) b.send('nextGame', null, { round: 1 })
+      const victim = lobby.inspect().users.find((p) => p.name === '乙')
+      assert.equal(victim.status, duringVS ? '出场中' : '局间休息')
+      assert.ok(lobby.manage({ ...victim, op: 'kick' }))
+      assert.equal(a.last('idle'), true)
+      assert.match(a.last('notice'), /比赛已取消.*不计分/)
+      assert.equal(a.last('left'), undefined)
+      assert.equal(a.room, null)
+      lobby.tick(70, 10)
+      for (const p of [a, b]) {
+        assert.equal(p.last('rating'), undefined)
+        assert.equal(p.profile.rating ?? 1500, 1500)
+      }
+      assert.equal(store.standings().total, 0)
+      a.send('queue', 'rated', { bestOf: 3 })
+      assert.equal(a.last('queued'), true)
+      const c = client('丙')
+      c.send('queue', 'rated', { bestOf: 3 })
+      assert.equal(a.room, c.room)
+      assert.equal(a.last('paired').bp.stage, 'ban')
+    },
+  )

@@ -4883,7 +4883,9 @@ html body #replayDialog[open] {
 #bpGrid button:not([data-state=""]) img { filter:grayscale(1) brightness(.38) }
 #bpGrid button span:not(:empty) { position:absolute; bottom:25%; background:#18283fed; padding:3px 6px; font-weight:800; color:#c2d0df; font-size:13px }
 #bpGrid button[data-state$="禁用"] span { color:#ff9889; background:#551e27e6 }
-#bpGrid button:is([data-state="我方已选"],[data-state="我方锁定"]) span { color:#081627; background:var(--lime) }
+#bpGrid button:is([data-state="我方已选"],[data-state="双方已选"]) span { color:#081627; background:var(--lime) }
+#bpGrid button[data-state="可复选"] img { filter:none }
+#bpGrid button[data-state="可复选"] span:not(:empty) { color:#29120d; background:#ffb38a; top:4px; left:4px; bottom:auto; border-radius:3px }
 #bpGrid button[data-state="对手已选"] span { color:#29120d; background:#ffb38a }
 #bpDraft[data-stage=order] #bpGrid { grid-template-columns:repeat(var(--slots),minmax(0,1fr)) }
 #bpDraft[data-stage=order] #bpGrid img { filter:none }

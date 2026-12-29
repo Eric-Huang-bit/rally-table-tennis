@@ -226,7 +226,7 @@ export function multiplayer({ event, signal, freeze, switchGame, look, accountCh
       return ui.update({notice:'本场成绩仅可使用「'+expectedName+'」提交。'})
     if(socket?.readyState===1)return send(op,v)
     if(socket)return
-    const ws=socket=fromDisk ? openFileDuel() : new WebSocket(endpoint())
+    const ws=socket=fromDisk ? openFileDuel(()=>({pair:ui.pair,match})) : new WebSocket(endpoint())
     timer=setTimeout(()=>fail('连接超时，请重试。'),10000)
     function fail(message){
       if(socket!==ws)return

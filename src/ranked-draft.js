@@ -57,32 +57,30 @@ export function setupRankedDraft(send) {
     clock.classList.toggle('urgent', left <= 5)
   }
   function markFor(id) {
-    const { bans, picks, stage } = draft
+    const { bans, picks } = draft
     if (order) return '第 ' + (order.indexOf(id) + 1) + ' 局'
-    if (stage === 'decider') return draft.selected === id ? '我方锁定' : ''
     if (bans.includes(id)) return bans[0] === bans[1] ? '双方禁用' : bans[0] === id ? '我方禁用' : '对手禁用'
-    if (picks[0].includes(id)) return '我方已选'
-    if (picks[1].includes(id)) return '对手已选'
+    if (picks[0].includes(id)) return picks[1].includes(id) ? '双方已选' : '我方已选'
+    if (picks[1].includes(id)) return draft.crossPick && draft.mine ? '可复选' : '对手已选'
     return ''
   }
   function paint() {
     const { stage, mine, picks, size, rivalReady } = draft
     const picking = stage === 'pick'
-    const banning = stage === 'ban'
     $('bpDraft').dataset.stage = stage
     for (const { button, badge, p } of cards.values()) {
       if (order && !order.includes(p.id)) continue
       const mark = markFor(p.id)
       badge.textContent = mark
       button.dataset.state = mark
-      button.disabled = !mine || pending || (!order && !!mark)
+      button.disabled = !mine || pending || (picking && !draft.available.includes(p.id))
       button.setAttribute('aria-pressed', String(p === selected))
       button.title = p.name + ' · ' + (mark || p.style)
     }
     const count = (seat) => (picking ? '  ' + picks[seat].length + '/' + size : '')
     $('bpMe').textContent = '我方 · ' + draft.myName + count(0)
     $('bpRival').textContent = draft.rivalName + count(1) + ' · 对手'
-    $('bpScore').textContent = stage === 'decider' ? '2 ∶ 2' : 'VS'
+    $('bpScore').textContent = picking ? '第 ' + (Math.floor(draft.turn / 2) + 1) + ' 轮' : 'VS'
     clock.lastChild.textContent = order ? '秒后锁定顺序' : '秒后自动选择'
     let title, info, label
     if (order) {
@@ -95,12 +93,14 @@ export function setupRankedDraft(send) {
       label = '锁定顺序'
     } else if (picking) {
       title = mine ? '轮到我方选人' : '等待对手选人'
-      info = '每方选 ' + size + ' 人，选齐后各自排阵。'
+      info = draft.crossPick
+        ? '可选对手已选角色，禁用和己方已选仍不可选。'
+        : '每方选 ' + size + ' 人，选齐后各自排阵。'
       label = '确认选人'
     } else {
-      title = !mine ? '已锁定，等待对手' : banning ? '请选择禁用角色' : '请选择决胜局角色'
-      info = banning ? '双方确认后同时公开禁用结果。' : '双方锁定装备后揭晓对阵。'
-      label = banning ? '确认禁用' : '锁定角色'
+      title = !mine ? '已锁定，等待对手' : '请选择禁用角色'
+      info = '双方确认后同时公开禁用结果。'
+      label = '确认禁用'
     }
     if (!order && selected && mine) {
       title += ' · ' + selected.name

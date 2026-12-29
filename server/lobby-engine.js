@@ -33,7 +33,7 @@ export function createLobbyEngine(store, send, sendState, {randomInt, randomUUID
     ws.sessionId = randomUUID()
     ws.since = Date.now()
     ws.profile = profile
-    send(ws,{profile:{...profile,rating:ratingOf(profile)}, rankedBP:2})
+    send(ws,{profile:{...profile,rating:ratingOf(profile)}, rankedBP:3})
   }
   function leave(ws, adjudicate = true) {
     hall.leave(ws)
@@ -55,7 +55,8 @@ export function createLobbyEngine(store, send, sendState, {randomInt, randomUUID
     for (const p of room.players) {
       p.room = null
       if (p !== ws) {
-        if (adjudicate && between) send(p,{
+        if (!adjudicate && between) send(p,{idle:true,notice:'比赛已取消，双方不计分。可以重新匹配。'})
+        else if (adjudicate && between) send(p,{
           series:{...room.bp.summary(room.players.indexOf(p)),finished:true,breakTime:0},
           rivalForfeit:true,
         })
@@ -130,7 +131,7 @@ export function createLobbyEngine(store, send, sendState, {randomInt, randomUUID
     if (!bp.choose(seat, op, value, turn)) return send(room.players[seat], {bp:bp.draft(seat)})
     if (bp.stage === 'equipment') room.locked = bp.lineup()
     room.players.forEach((ws, i) => {
-      if (seat === i || !['ban','decider'].includes(bp.stage)) send(ws, {bp:bp.draft(i)})
+      if (seat === i || bp.stage !== 'ban') send(ws, {bp:bp.draft(i)})
     })
   }
   function advanceDraft(room) {
@@ -151,13 +152,6 @@ export function createLobbyEngine(store, send, sendState, {randomInt, randomUUID
     room.game = null
     room.votes = [false,false]
     for (const p of room.players) p.baseline = null
-    if (room.bp.series.bestOf === 5 && room.bp.series.scores.length === 4) {
-      room.bp.beginDecider()
-      room.locked = [null,null]
-      room.equipment = [null,null]
-      room.players.forEach((p,i) => send(p,{bp:room.bp.draft(i)}))
-      return
-    }
     room.locked = room.bp.lineup()
     showdown(room)
   }
@@ -306,7 +300,7 @@ export function createLobbyEngine(store, send, sendState, {randomInt, randomUUID
       if (room.bp) {
         if (room.bp.stage !== 'equipment') {
           if (op === 'arrange') return room.bp.arrange(i, v)
-          if (['ban','pick','order','decider'].includes(op)) draft(room, i, op, v, msg.turn)
+          if (['ban','pick','order'].includes(op)) draft(room, i, op, v, msg.turn)
           return
         }
         if (op !== 'lockEquipment') return

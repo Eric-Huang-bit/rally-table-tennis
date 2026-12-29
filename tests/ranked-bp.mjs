@@ -21,11 +21,16 @@ const setup = `
     ready.call(this)
     if (!${sweep}) this.score[this.active ^ 1] = 11
   }
-  await import('./tools/preview-mobile.mjs')`
+  await import('./tools/preview-mobile.mjs')
+  const {lobby} = await import('./server/index.js')
+  process.on('message', ({kick}) => {
+    const target = lobby.inspect().users.find(p=>p.name===kick)
+    if (target) lobby.manage({...target,op:'kick'})
+  })`
 const folder = await mkdtemp(join(tmpdir(), 'rally-bp-'))
 const service = spawn(process.execPath, ['--input-type=module', '-e', setup, '--', '--loopback'], {
   windowsHide: true,
-  stdio: ['ignore', 'pipe', 'inherit'],
+  stdio: ['ignore', 'pipe', 'inherit', 'ipc'],
   env: { ...process.env, RALLY_TEST_STATE: folder },
 })
 const pages = [],
@@ -89,10 +94,10 @@ try {
   await a.waitForSelector('#queueTime')
   assert.match(await a.innerText('#roomStatus'), new RegExp('BO' + bestOf))
   await b.click('#findRated')
-  const size = bestOf === 5 ? 4 : 3
+  const size = bestOf
   const chosen = [
-    ['ma', 'waixie', 'heart', 'liuge'],
-    ['fan', 'captain', 'dazuo', 'gibbon'],
+    ['ma', 'waixie', 'heart', 'liuge', 'fan'],
+    ['fan', 'captain', 'dazuo', 'gibbon', 'ma'],
   ].map((team) => team.slice(0, size))
   for (const p of pages) {
     await p.waitForSelector('#bpDraft[data-stage=ban] button:enabled')
@@ -118,6 +123,13 @@ try {
     const [p, other] = [pages[seat], pages[1 - seat]]
     const id = chosen[seat][Math.floor(turn / 2)]
     assert.ok(await other.isDisabled(card(id)))
+    if (turn >= 8) {
+      assert.ok(await p.isEnabled(card(id)))
+      assert.ok(await p.isDisabled(card(chosen[seat][0])))
+      for (const ban of ['gojo', 'sukuna']) assert.ok(await p.isDisabled(card(ban)))
+      assert.equal(await p.getAttribute(card(id), 'data-state'), '可复选')
+      if (seat === 1) await shot(b, 'mobile-cross-pick')
+    }
     if (!turn) await p.click(card('xiaozhan'))
     await p.click(card(id))
     if (seat === 1 && (turn === 3 || turn === 4)) {
@@ -126,9 +138,10 @@ try {
     }
     await p.click('#bpConfirm')
     if (turn + 1 < 2 * size) {
-      await other.waitForSelector(card(id) + '[data-state="对手已选"]')
-      assert.ok(await other.isDisabled(card(id)))
-      await p.waitForSelector(card(id) + '[data-state="我方已选"]')
+      const state = turn === 7 ? '可复选' : turn === 8 ? '双方已选' : '对手已选'
+      await other.waitForSelector(card(id) + '[data-state="' + state + '"]')
+      assert.equal(await other.isEnabled(card(id)), turn === 7)
+      await p.waitForSelector(card(id) + '[data-state="' + (turn === 8 ? '双方已选' : '我方已选') + '"]')
     }
   }
   const orders = chosen.map((team) => team.slice().reverse())
@@ -140,7 +153,10 @@ try {
     for (const id of chosen[1 - i]) assert.ok(opposition.includes(athletes[id].name))
     const original = await currentOrder(p)
     assert.deepEqual(original.slice().sort(), chosen[i].slice().sort())
-    if (original.join() === orders[i].join()) orders[i].push(orders[i].shift())
+    if (original.join() === orders[i].join()) {
+      const [first, second, third, ...rest] = orders[i]
+      orders[i] = [first, third, second, ...rest]
+    }
     for (let pos = 0; pos < size; pos++) {
       const now = await currentOrder(p)
       if (now[pos] === orders[i][pos]) continue
@@ -172,23 +188,10 @@ try {
   await equip()
   let firstServer
   for (let round = 0; round < games; round++) {
-    if (round === 4) {
-      for (const p of pages) {
-        await p.waitForSelector('#bpDraft[data-stage=decider]')
-        assert.equal(await p.locator('#bpGrid button:enabled').count(), 11)
-      }
-      await shot(b, 'mobile-decider')
-      await submit(a, 'gojo')
-      await a.waitForSelector('[data-state="我方锁定"]')
-      assert.equal(await b.getAttribute(card('gojo'), 'data-state'), '')
-      assert.ok(await b.isEnabled(card('gojo')))
-      await submit(b, 'gojo')
-      await equip()
-    }
     await Promise.all(pages.map((p) => p.waitForSelector('#showdown')))
     for (const [seat, p] of pages.entries()) {
       const vs = p.messages.findLast((m) => m.showdown).showdown
-      const expected = round === 4 ? ['gojo', 'gojo'] : orders.map((ids) => ids[round])
+      const expected = orders.map((ids) => ids[round])
       assert.deepEqual(
         vs.players.map((x) => x.athleteId),
         expected,
@@ -198,8 +201,7 @@ try {
       assert.ok(!JSON.stringify(p.messages).includes(secret), 'opponent order leaked')
       for (const { bp } of p.messages) {
         if (bp?.order) assert.deepEqual(bp.order.slice().sort(), chosen[seat].slice().sort())
-        if (bp?.stage === 'equipment')
-          assert.equal(bp.selected, bp.scores.length === 4 ? 'gojo' : orders[seat][0])
+        if (bp?.stage === 'equipment') assert.equal(bp.selected, orders[seat][0])
       }
     }
     await Promise.all(pages.map((p) => p.waitForSelector('#lobby', { state: 'hidden' })))
@@ -213,7 +215,27 @@ try {
     await pages[sweep ? 0 : server].keyboard.press('Space')
     await Promise.all(pages.map((p) => p.waitForSelector('#matchResult[open]')))
     assert.equal(await a.locator('#seriesResults span').count(), round + 1)
-    const deciding = exitAt === 'decider'
+    if (round === 0 && ['kick-break', 'kick-vs'].includes(exitAt)) {
+      await a.click('#rematch')
+      await a.waitForFunction(() => document.querySelector('#rematch').disabled)
+      if (exitAt === 'kick-vs') {
+        await b.click('#rematch')
+        await a.waitForSelector('#showdown')
+      }
+      service.send({ kick: '白鹭' })
+      await a.waitForSelector('#lobby[data-screen=idle] #findRated:enabled')
+      assert.match(await a.innerText('#roomStatus'), /比赛已取消.*不计分/)
+      assert.ok(await a.isHidden('#matchResult'))
+      assert.ok(await a.isHidden('#showdown'))
+      assert.ok(pages.every((p) => !p.messages.some((m) => m.rating)))
+      assert.match(await a.innerText('#profileRating'), /1500/)
+      await a.click('#findRated')
+      await a.waitForSelector('#queueTime')
+      assert.match(await a.innerText('#roomStatus'), /BO3/)
+      await b.close()
+      break
+    }
+    const deciding = exitAt === 'fifth-vs'
     if (exitAt && round === (deciding ? 3 : 0)) {
       // At 2:2, the loser of game four wins the series on disconnect.
       const win = pages[deciding ? server : 1 - server]
@@ -222,7 +244,7 @@ try {
         await win.waitForSelector('#replayDialog[open]')
       } else {
         for (const p of pages) await p.click('#rematch')
-        await win.waitForSelector(deciding ? '#bpDraft[data-stage=decider]' : '#showdown')
+        await win.waitForSelector('#showdown')
       }
       const result = win.connection.waitForEvent('framereceived', {
         predicate: ({ payload }) => !!JSON.parse(payload.toString()).rivalForfeit,

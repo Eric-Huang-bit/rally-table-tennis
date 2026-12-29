@@ -8,7 +8,7 @@ const orient = (values, seat) => [values[seat], values[1 - seat]]
 export class RankedBP {
   constructor(bestOf, firstPick, randomInt) {
     this.series = new Series(bestOf)
-    this.size = bestOf === 5 ? 4 : 3
+    this.size = bestOf
     this.randomInt = randomInt
     this.next = firstPick
     this.turn = 0
@@ -21,20 +21,27 @@ export class RankedBP {
     this.stage = 'ban'
     this.seconds = 20
   }
-  available() {
-    if (this.stage === 'ban' || this.stage === 'decider') return pool.slice()
-    return pool.filter((id) => !this.bans.includes(id) && !this.picks.some((team) => team.includes(id)))
+  get crossPick() {
+    return this.size === 5 && this.turn >= 8
+  }
+  available(seat = this.next) {
+    if (this.stage === 'ban') return pool.slice()
+    return pool.filter(
+      (id) =>
+        !this.bans.includes(id) &&
+        !this.picks[seat].includes(id) &&
+        (this.crossPick || !this.picks[1 - seat].includes(id)),
+    )
   }
   waiting(seat) {
     if (this.stage === 'ban') return !this.bans[seat]
     if (this.stage === 'pick') return this.next === seat
     if (this.stage === 'order') return !this.confirmed[seat]
-    if (this.stage === 'decider') return !this.decider[seat]
     return false
   }
   fallback(seat) {
     if (this.stage === 'order') return this.orders[seat]
-    const ids = this.available()
+    const ids = this.available(seat)
     return ids[this.randomInt(ids.length)]
   }
   initialOrder(team) {
@@ -67,11 +74,11 @@ export class RankedBP {
       this.confirmed[seat] = true
       if (this.confirmed.every(Boolean)) this.stage = 'equipment'
     } else {
-      if (!this.available().includes(value)) return false
+      if (!this.available(seat).includes(value)) return false
       if (stage === 'ban') {
         this.bans[seat] = value
         if (this.bans.every(Boolean)) this.stage = 'pick'
-      } else if (stage === 'pick') {
+      } else {
         if (turn !== this.turn) return false
         this.picks[seat].push(value)
         this.next = 1 - seat
@@ -79,22 +86,13 @@ export class RankedBP {
           this.stage = 'order'
           this.orders = this.picks.map((team) => this.initialOrder(team))
         }
-      } else {
-        this.decider[seat] = value
-        if (this.decider.every(Boolean)) this.stage = 'equipment'
       }
     }
     if (stage !== this.stage || stage === 'pick')
       this.seconds = ['order', 'equipment'].includes(this.stage) ? 45 : 20
     return true
   }
-  beginDecider() {
-    this.stage = 'decider'
-    this.seconds = 20
-    this.decider = [null, null]
-  }
   lineup() {
-    if (this.decider) return this.decider.slice()
     return this.orders.map((team) => team[this.series.scores.length])
   }
   startGame(game) {
@@ -118,12 +116,15 @@ export class RankedBP {
   }
   draft(seat) {
     const view = { ...this.summary(seat), stage: this.stage, seconds: this.seconds, mine: this.waiting(seat) }
-    if (this.stage === 'decider') return { ...view, selected: this.decider[seat] }
     if (this.stage === 'equipment') return { ...view, selected: this.lineup()[seat] }
     view.size = this.size
     view.bans = [this.bans[seat], this.stage === 'ban' ? null : this.bans[1 - seat]]
     view.picks = orient(this.picks, seat).map((team) => team.slice())
     view.turn = this.turn
+    if (this.stage === 'pick') {
+      view.available = this.available(seat)
+      view.crossPick = this.crossPick
+    }
     if (this.stage === 'order') {
       view.order = this.orders[seat].slice()
       view.rivalReady = this.confirmed[1 - seat]
