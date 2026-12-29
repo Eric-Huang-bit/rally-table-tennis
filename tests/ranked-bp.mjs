@@ -1,0 +1,193 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { chromium } from 'playwright-core'
+import { dismissUpdate } from './dismiss-update.mjs'
+
+// Exercise the production WebSocket service. Only this child puts the receiver
+// on game point, so real serve faults alternate winners all the way to a decider.
+const setup = `
+  import { Match } from './server/match.js'
+  const ready = Match.prototype.ready
+  Match.prototype.ready = function () {
+    this.score = [10,10]
+    ready.call(this)
+    this.score[this.active ^ 1] = 11
+  }
+  await import('./tools/preview-mobile.mjs')`
+const folder = await mkdtemp(join(tmpdir(), 'rally-bp-'))
+const service = spawn(process.execPath, ['--input-type=module', '-e', setup, '--', '--loopback'], {
+  windowsHide: true,
+  stdio: ['ignore', 'pipe', 'inherit'],
+  env: { ...process.env, RALLY_TEST_STATE: folder },
+})
+const pages = [],
+  errors = []
+let browser, url
+const bestOf = process.argv.includes('--bo5') ? 5 : 3
+const shot = async (p, name) => {
+  if (process.env.PREVIEW) await p.screenshot({ path: '.deploy/bp-' + name + '.png' })
+}
+const card = (id) => '[data-bp-id="' + id + '"]'
+async function submit(p, id) {
+  await p.click(card(id))
+  await p.click('#bpConfirm')
+}
+try {
+  const lines = createInterface({ input: service.stdout })
+  for await (const line of lines)
+    if (line.startsWith('http://')) {
+      url = line
+      break
+    }
+  assert.match(url, /^http:\/\/127\.0\.0\.1:/)
+  browser = await chromium.launch({
+    channel: 'chrome',
+    args: [
+      '--enable-unsafe-swiftshader',
+      '--disable-background-timer-throttling',
+      '--disable-renderer-backgrounding',
+    ],
+  })
+  for (const name of ['星河', '白鹭']) {
+    const mobile = pages.length === 1
+    const p = await browser.newPage({
+      reducedMotion: 'reduce',
+      hasTouch: mobile,
+      isMobile: mobile,
+      viewport: mobile ? { width: 568, height: 320 } : { width: 1120, height: 720 },
+    })
+    pages.push(p)
+    p.setDefaultTimeout(24000)
+    p.on('pageerror', (e) => errors.push(e.message))
+    await p.goto(url)
+    await dismissUpdate(p)
+    await p.click('#homePvp')
+    await p.fill('#playerName', name)
+    await p.click('#register')
+    await p.click('[data-best-of="' + bestOf + '"]')
+    await shot(p, mobile ? 'mobile-entry' : 'entry')
+  }
+  const [a, b] = pages
+  await a.click('#findRated')
+  await a.waitForSelector('#queueTime')
+  assert.match(await a.innerText('#roomStatus'), new RegExp('BO' + bestOf))
+  await b.click('#findRated')
+  let firstServer
+  for (let round = 0; round < bestOf; round++) {
+    for (const p of pages) await p.waitForSelector('#bpDraft[data-stage=ban] button:enabled')
+    if (!round) {
+      await shot(a, 'ban')
+      await shot(b, 'mobile-ban')
+      for (const p of pages)
+        assert.ok(
+          await p
+            .locator('#lobby')
+            .evaluate((d) => d.scrollHeight <= d.clientHeight + 1 && d.scrollWidth <= d.clientWidth + 1),
+        )
+    }
+    await submit(a, 'gojo')
+    await a.waitForSelector('[data-state="我方禁用"]')
+    assert.equal(await b.getAttribute(card('gojo'), 'data-state'), '')
+    await submit(b, round === 0 ? 'gojo' : 'sukuna')
+    for (const p of pages) {
+      await p.waitForSelector('#bpDraft[data-stage=pick]')
+      assert.equal(await p.locator('#bpGrid [data-state$="禁用"]').count(), round ? 2 : 1)
+    }
+    if (round === 0) {
+      await a.click(card('fan'))
+      await b.waitForSelector(card('fan') + '[data-state="对手预选"]')
+      assert.ok(await b.isDisabled(card('fan')))
+      await a.click(card('fan'))
+      await b.waitForSelector(card('fan') + ':enabled')
+      await a.click(card('liuge'))
+      await b.waitForSelector(card('liuge') + '[data-state="对手预选"]')
+      await a.click(card('ma'))
+      await b.waitForSelector(card('ma') + '[data-state="对手预选"]')
+      assert.ok(await b.isEnabled(card('liuge')))
+      await shot(b, 'mobile-preview')
+      await a.click('#bpConfirm')
+      await b.waitForSelector(card('ma') + '[data-state="对手锁定"]')
+      assert.ok(await b.isDisabled(card('ma')))
+      await submit(b, 'fan')
+    } else if (round === 1) {
+      assert.ok(await a.isDisabled(card('ma')))
+      assert.ok(await b.isDisabled(card('fan')))
+      await a.click(card('fan'))
+      await b.waitForSelector(card('fan') + '[data-state="对手预选"]')
+      await b.click(card('ma'))
+      await a.waitForSelector(card('ma') + '[data-state="对手预选"]')
+      assert.equal(await a.getAttribute(card('fan'), 'data-state'), '我方预选')
+      assert.equal(await b.getAttribute(card('ma'), 'data-state'), '我方预选')
+      await shot(a, 'pick')
+      await shot(b, 'mobile-pick')
+      await a.click('#bpConfirm')
+      await b.waitForSelector(card('fan') + '[data-state="对手锁定"]')
+      await b.click('#bpConfirm')
+    } else {
+      for (const p of pages) assert.ok((await p.isDisabled(card('ma'))) && (await p.isDisabled(card('fan'))))
+      const ids = [
+        ['heart', 'waixie'],
+        ['dazuo', 'liuge'],
+        ['captain', 'gibbon'],
+      ][round - 2]
+      await submit(a, ids[0])
+      await submit(b, ids[1])
+    }
+    for (const p of pages) {
+      await p.click('#equipmentMenu[open] #saveEquipment')
+      await p.click('#lockEquipment')
+    }
+    await Promise.all(pages.map((p) => p.waitForSelector('#showdown')))
+    assert.equal(new Set(await a.locator('.lineup-character').allTextContents()).size, 2)
+    await Promise.all(pages.map((p) => p.waitForSelector('#lobby', { state: 'hidden' })))
+    assert.match(await a.innerText('#seriesMode'), new RegExp('BO' + bestOf))
+    const server = await a
+      .locator('.lineup')
+      .evaluateAll((rows) => rows.findIndex((row) => !row.querySelector('.lineup-serve').hidden))
+    assert.ok(server === 0 || server === 1)
+    if (!round) firstServer = server
+    assert.equal(server, firstServer ^ round % 2)
+    const opener = pages[server]
+    await opener.keyboard.press('Space')
+    await Promise.all(pages.map((p) => p.waitForSelector('#matchResult[open]')))
+    assert.equal(await a.locator('#seriesResults span').count(), round + 1)
+    if (round + 1 < bestOf) {
+      assert.ok((await a.isHidden('#ratingResult')) && (await b.isHidden('#nextRival')))
+      await a.click('#rematch')
+      await b.click('#rematch')
+    }
+  }
+  const winner = pages[1 - firstServer]
+  assert.match(await winner.innerText('#ratingChange'), /1500.*1516/)
+  assert.match(await pages[firstServer].innerText('#ratingChange'), /1500.*1484/)
+  await shot(a, 'final')
+  await winner.click('#nextRival')
+  await winner.waitForSelector('#queueTime')
+  assert.match(await winner.innerText('#roomStatus'), new RegExp('BO' + bestOf))
+  assert.deepEqual(errors, [])
+  console.log(
+    'Ranked BO' +
+      bestOf +
+      ' passed: blind bans, live previews, swapped picks, mobile, game breaks, Elo and requeue.',
+  )
+} catch (error) {
+  for (const [i, p] of pages.entries()) {
+    console.log((await p.locator('dialog[open]').allInnerTexts()).join(' ').slice(0, 420))
+    await shot(p, 'failure-' + i)
+  }
+  console.log(errors)
+  throw error
+} finally {
+  await browser?.close()
+  if (service.exitCode === null) {
+    const done = once(service, 'exit')
+    service.kill()
+    await done
+  }
+  await rm(folder, { recursive: true, force: true })
+}
