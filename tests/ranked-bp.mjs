@@ -8,15 +8,16 @@ import { createInterface } from 'node:readline'
 import { chromium } from 'playwright-core'
 import { dismissUpdate } from './dismiss-update.mjs'
 
-// Exercise the production WebSocket service. Only this child puts the receiver
-// on game point, so real serve faults alternate winners all the way to a decider.
+// Only the test service starts at game point. For sweeps, use 7:10 or
+// 9:10 so seat zero serves at game point even as the opening serve rotates.
+const sweep = process.argv.includes('--sweep')
 const setup = `
   import { Match } from './server/match.js'
   const ready = Match.prototype.ready
   Match.prototype.ready = function () {
-    this.score = [10,10]
+    this.score = ${sweep} ? [this.first ? 9 : 7,10] : [10,10]
     ready.call(this)
-    this.score[this.active ^ 1] = 11
+    if (!${sweep}) this.score[this.active ^ 1] = 11
   }
   await import('./tools/preview-mobile.mjs')`
 const folder = await mkdtemp(join(tmpdir(), 'rally-bp-'))
@@ -29,6 +30,7 @@ const pages = [],
   errors = []
 let browser, url
 const bestOf = process.argv.includes('--bo5') ? 5 : 3
+const games = sweep ? (bestOf + 1) / 2 : bestOf
 const shot = async (p, name) => {
   if (process.env.PREVIEW) await p.screenshot({ path: '.deploy/bp-' + name + '.png' })
 }
@@ -78,7 +80,7 @@ try {
   assert.match(await a.innerText('#roomStatus'), new RegExp('BO' + bestOf))
   await b.click('#findRated')
   let firstServer
-  for (let round = 0; round < bestOf; round++) {
+  for (let round = 0; round < games; round++) {
     for (const p of pages) await p.waitForSelector('#bpDraft[data-stage=ban] button:enabled')
     if (!round) {
       await shot(a, 'ban')
@@ -152,20 +154,26 @@ try {
     assert.ok(server === 0 || server === 1)
     if (!round) firstServer = server
     assert.equal(server, firstServer ^ round % 2)
-    const opener = pages[server]
-    await opener.keyboard.press('Space')
+    const serving = pages[sweep ? 0 : server]
+    await serving.keyboard.press('Space')
     await Promise.all(pages.map((p) => p.waitForSelector('#matchResult[open]')))
     assert.equal(await a.locator('#seriesResults span').count(), round + 1)
-    if (round + 1 < bestOf) {
+    if (round + 1 < games) {
       assert.ok((await a.isHidden('#ratingResult')) && (await b.isHidden('#nextRival')))
       await a.click('#rematch')
       await b.click('#rematch')
     }
   }
-  const winner = pages[1 - firstServer]
-  assert.match(await winner.innerText('#ratingChange'), /1500.*1516/)
-  assert.match(await pages[firstServer].innerText('#ratingChange'), /1500.*1484/)
-  await shot(a, 'final')
+  const winner = pages[sweep ? 1 : 1 - firstServer]
+  const loser = pages[sweep ? 0 : firstServer]
+  const margin = sweep ? games : 1
+  const gain = 16 + margin
+  assert.equal(await winner.innerText('#ratingChange'), '积分  1500 → ' + (1500 + gain) + '  (+' + gain + ')')
+  assert.equal(await loser.innerText('#ratingChange'), '积分  1500 → ' + (1500 - gain) + '  (-' + gain + ')')
+  assert.equal(await winner.innerText('#ratingMargin'), '基础 +16 分 · 净胜 ' + margin + ' 局 +' + margin + ' 分')
+  assert.equal(await loser.innerText('#ratingMargin'), '基础 -16 分 · 净负 ' + margin + ' 局 -' + margin + ' 分')
+  await shot(b, sweep ? 'mobile-sweep' : 'mobile-final')
+  await shot(a, sweep ? 'sweep' : 'final')
   await winner.click('#nextRival')
   await winner.waitForSelector('#queueTime')
   assert.match(await winner.innerText('#roomStatus'), new RegExp('BO' + bestOf))

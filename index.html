@@ -732,7 +732,7 @@
       <div id="seriesResults" hidden aria-label="各局比分"></div>
       <p id="reason" role="status"></p>
       <div id="ratingResult" hidden aria-live="polite">
-        <span id="ratingChange"></span>
+        <div><span id="ratingChange"></span><small id="ratingMargin" hidden></small></div>
         <button id="resultBoard" type="button" aria-haspopup="dialog">积分榜 ›</button>
       </div>
       <div id="postMatch" hidden>
@@ -854,7 +854,7 @@
         <button id="nextStandings" type="button" aria-label="下一页">›</button>
         <button id="refreshStandings" type="button">刷新</button>
       </div>
-      <p class="standings-info">初始 1500 分，完成首场排位后上榜。同分对战胜负各变动 16 分，击败高分对手加分更多。普通匹配和好友局不计分。</p>
+      <p class="standings-info">初始 1500 分，首场排位结算后上榜。同分时单局胜负各变动 16 分。全局 BP 每净胜一局额外加 1 分，负方扣同样分数。击败高分对手加分更多。普通匹配和好友局不计分。</p>
     </dialog>
     <dialog id="lobby" aria-labelledby="lobbyTitle" data-screen="account">
       <div class="arena-bar">

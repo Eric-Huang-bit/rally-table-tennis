@@ -1190,6 +1190,7 @@ nav button{border-color:var(--line);background:var(--glass)}
 #ratingChange.loss { color: #ffb49d }
 #ratingResult { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; font-weight: 800 }
 #ratingChange { font-variant-numeric: tabular-nums; white-space: pre-wrap }
+#ratingMargin { display:block; margin:3px 0 0; color:#b6c9de; font:500 12px/1.35 system-ui; letter-spacing:0 }
 #matchResult:has(#ratingResult:not([hidden])) #nextRival { background: var(--lime); color: var(--ink); grid-column: span 2 }
 #standingsStatus, #standings .standings-info { color: #b6c9de; font-size: 13px; line-height: 1.55; margin: 12px 0 }
 #standings .standings-info { margin-bottom: 0 }

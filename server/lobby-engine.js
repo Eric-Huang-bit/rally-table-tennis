@@ -229,7 +229,11 @@ export function createLobbyEngine(store, send, sendState, {randomInt, randomUUID
     if (!room.rated) return
     const seats = [room.players[winner], room.players[1-winner]]
     let ratings
-    try { ratings = store.rate(seats[0].profile,seats[1].profile) }
+    // Count only completed BP games. On a forfeit the winner may be tied
+    // or trailing, so the absolute score difference is not a winning margin.
+    const wins = room.bp?.series.wins
+    const margin = wins ? Math.max(0, wins[winner] - wins[1-winner]) : 0
+    try { ratings = store.rate(seats[0].profile,seats[1].profile,margin) }
     catch { ratings = [{error:true},{error:true}] }
     seats.forEach((ws,i) => send(ws,{rating:ratings[i]}))
   }

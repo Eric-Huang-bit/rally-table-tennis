@@ -1470,6 +1470,12 @@ function showResult(g) {
     set('ratingChange', !r ? '积分结算中…' : r.error ? '积分未能保存，本场不计分'
       : '积分  ' + r.before + ' → ' + r.after + '  (' + (r.delta > 0 ? '+' : '') + r.delta + ')')
     $('ratingChange').classList.toggle('loss', r?.delta < 0)
+    $('ratingMargin').hidden = !r?.marginDelta
+    if (r?.marginDelta) {
+      const bonus = r.marginDelta, base = r.delta - bonus
+      set('ratingMargin', '基础 ' + (base > 0 ? '+' : '') + base + ' 分 · ' +
+        (bonus > 0 ? '净胜' : '净负') + ' ' + Math.abs(bonus) + ' 局 ' + (bonus > 0 ? '+' : '') + bonus + ' 分')
+    }
   }
   $('rankRetry').hidden = !g.localRank || !g.rankFailed
   $('rematch').disabled = !!(friend && (g.voted || g.disconnected || g.waiting))

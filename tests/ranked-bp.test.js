@@ -146,11 +146,14 @@ test('players can swap previous characters but cannot repeat their own', () => {
   assert.deepEqual(room.locked, [y, x])
 })
 
-for (const [bestOf, winners] of [
-  [3, [1, 1]],
-  [5, [1, 0, 1, 0, 0]],
+for (const [bestOf, winners, gain] of [
+  [3, [1, 1], 18],
+  [3, [0, 1, 0], 17],
+  [5, [0, 0, 0], 19],
+  [5, [1, 1, 0, 1], 18],
+  [5, [1, 0, 1, 0, 0], 17],
 ]) {
-  test('BO' + bestOf + ' rotates serve, clears bans, tracks each roster and rates the series once', () => {
+  test('BO' + bestOf + ' rotates serve, resets bans and settles once after ' + winners.length + ' games', () => {
     const { pair, play, win, lobby, store, client } = fixture()
     const room = pair(bestOf)
     const [a, b] = room.players,
@@ -193,7 +196,11 @@ for (const [bestOf, winners] of [
     assert.equal(viewer.last('watching').bestOf, bestOf)
     assert.ok(viewer.last('watchEnded'))
     assert.equal(a.last('series').finished, true)
-    assert.equal(room.players[winners.at(-1)].last('rating').delta, 16)
+    const winner = room.players[winners.at(-1)]
+    const loser = room.players[1 - winners.at(-1)]
+    assert.deepEqual(winner.last('rating'), { before: 1500, delta: gain, after: 1500 + gain, marginDelta: gain - 16 })
+    assert.deepEqual(loser.last('rating'), { before: 1500, delta: -gain, after: 1500 - gain, marginDelta: 16 - gain })
+    assert.deepEqual(store.standings().rows.map(p => p.rating), [1500 + gain, 1500 - gain])
     a.send('nextGame')
     lobby.tick(70, 3)
     lobby.disconnect(b)
@@ -202,6 +209,42 @@ for (const [bestOf, winners] of [
     assert.equal(store.get('甲').wins + store.get('甲').losses, 1)
   })
 }
+
+test('forfeits at a tied score only transfer base Elo, even if the client claims a margin', () => {
+  for (const stage of ['break', 'draft', 'play', 'serve']) {
+    const { lobby, pair, play, win } = fixture()
+    const room = pair(5)
+    for (const seat of [0, 1]) {
+      play(room)
+      win(room, seat)
+      if (seat === 0 || stage !== 'break') lobby.tick(61, 1)
+    }
+    if (stage === 'play' || stage === 'serve') play(room)
+    const [a, b] = room.players
+    if (stage === 'serve') lobby.tick(46, 2)
+    else a.send('leave', null, { margin: 3, bestOf: 5 })
+    assert.equal(Math.abs(a.last('rating').delta), 16, stage)
+    assert.equal(a.last('rating').delta, -b.last('rating').delta)
+    assert.equal(b.last('rating').marginDelta, undefined)
+  }
+})
+
+test('only a positive lead in completed games earns a margin bonus after a disconnect', () => {
+  for (const seat of [0, 1]) {
+    const { lobby, pair, play, win } = fixture()
+    const room = pair(5)
+    for (let i = 0; i < 2; i++) {
+      play(room)
+      win(room, 0)
+      lobby.tick(61, 1)
+    }
+    play(room)
+    lobby.disconnect(room.players[seat])
+    const gain = room.players[1 - seat].last('rating').delta
+    assert.equal(gain, seat === 0 ? 16 : 18)
+    assert.equal(room.players[seat].last('rating').delta, -gain)
+  }
+})
 
 test('timeouts can advance BP, equipment and intermission, but serve expiry ends the whole series', () => {
   const { lobby, pair, win } = fixture()
@@ -226,7 +269,7 @@ test('timeouts can advance BP, equipment and intermission, but serve expiry ends
   lobby.tick(46, 4)
   assert.equal(server.last('state').cause, '发球超时')
   assert.equal(server.last('series').finished, true)
-  assert.equal(server.last('rating').delta, -16)
+  assert.equal(server.last('rating').delta, server === room.players[0] ? -17 : -16)
 })
 
 test('leaving after kickoff forfeits even during intermission, the next draft or VS, but not after match point', () => {
@@ -253,7 +296,7 @@ test('leaving after kickoff forfeits even during intermission, the next draft or
       assert.equal(a.last('rating'), undefined)
     } else {
       lobby.disconnect(a)
-      assert.equal(b.last('rating').delta, stage === 'final' ? -16 : 16, stage)
+      assert.equal(b.last('rating').delta, stage === 'final' ? -18 : 16, stage)
       assert.equal(b.log.filter((p) => p.rating).length, 1)
     }
   }
