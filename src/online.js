@@ -49,9 +49,11 @@ export function multiplayer({ event, signal, freeze, switchGame, look, accountCh
     if(socket?.readyState!==1)return
     const equipment=op==='lockEquipment'?ui.equipment:undefined
     const vs=op==='lockEquipment'?true:undefined
-    const wheel=op==='lockEquipment'?selectedWheel():undefined
+    const wheel=op==='lockEquipment'||(op==='queue' && bestOf>1)?selectedWheel():undefined
+    const turn=op==='pick'?ui.pair?.bp?.turn:undefined
+    const round=op==='nextGame'?match?.series.scores.length:undefined
     const yaw=match?.moveYaw!=null?Math.round(match.moveYaw*10000)/10000:undefined
-    socket.send(JSON.stringify({op,v,m:compactMotion(m),yaw,id:ui.pair?.id,equipment,vs,wheel,bestOf:bestOf>1?bestOf:undefined}))
+    socket.send(JSON.stringify({op,v,m:compactMotion(m),yaw,id:ui.pair?.id,equipment,vs,wheel,turn,round,bestOf:bestOf>1?bestOf:undefined}))
     // Use the equipment confirmation gesture to warm the existing contact
     // cache during the intro, before either player has to serve or receive.
     if (op === 'lockEquipment') unlock()

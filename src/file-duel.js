@@ -5,7 +5,8 @@ import { localSoloBoard } from './solo-board.js'
 
 // Files opened in the same browser can share a court without a server.
 // A Web Lock gives exactly one tab ownership of simulation and scoring.
-const channelKey = 'rally.file.duel.v1:' + location.pathname
+const channelKey = 'rally.file.duel.v2:' + location.pathname
+const seatChannel = id => new BroadcastChannel(channelKey + ':' + id)
 const saveKey = 'rally.offline.players.v1'
 let host, localSeat
 
@@ -19,7 +20,7 @@ function startHost() {
   store.legacyName = value => localSoloBoard().legacyName(value)
   const channel = new BroadcastChannel(channelKey)
   const peers = new Map()
-  const send = (ws, data) => channel.postMessage({ to: ws.id, data })
+  const send = (ws, data) => ws.link.postMessage({data})
   const lobby = createLobbyEngine(store,
     (ws, message) => send(ws, JSON.stringify(message)),
     (ws, game, seat, start, frame) => send(ws, encodeSnapshot(ws, game, seat, start, frame)), {
@@ -43,19 +44,22 @@ function startHost() {
     if (!peer) return
     peers.delete(id)
     lobby.disconnect(peer)
+    peer.link.close()
   }
-  channel.onmessage = ({data: {from, packet, closing}}) => {
-    if (!from) return
-    if (closing) return drop(from)
+  // Discovery is shared. Keep private lineups and game packets on each
+  // client's own link to the tab hosting the simulation.
+  channel.onmessage = ({data: {connect:id}}) => {
+    if (!id || peers.has(id)) return
+    const peer = {id, readyState:1, seen:Date.now(), link:seatChannel(id)}
+    peers.set(id,peer)
+    peer.link.onmessage = ({data}) => receive(peer,data)
+    peer.link.postMessage({connected:true})
+  }
+  function receive(peer, {packet, closing}) {
+    if (closing) return drop(peer.id)
     // The foreground tab also drives the clock if Chrome throttles the
     // hosting window's background timers.
     if (document.hidden) tick()
-    let peer = peers.get(from)
-    if (!peer && packet) {
-      peer = {id: from, readyState: 1}
-      peers.set(from, peer)
-    }
-    if (!peer) return
     peer.seen = Date.now()
     if (!packet) return
     const msg = JSON.parse(packet)
@@ -71,6 +75,7 @@ function startHost() {
     // socket closes. Settle its game while the host can still send.
     drop(localSeat)
     channel.postMessage({stopped:true})
+    for (const peer of peers.values()) peer.link.close()
     channel.close()
     host = null
     release()
@@ -84,21 +89,23 @@ function startHost() {
 export function openFileDuel() {
   const id = crypto.randomUUID()
   const channel = new BroadcastChannel(channelKey)
+  const link = seatChannel(id)
   const socket = {
     readyState: 0, bufferedAmount: 0,
-    send: packet => channel.postMessage({from:id, packet}),
+    send: packet => link.postMessage({packet}),
     close,
-    pulse: () => { if (!host && !document.hidden) channel.postMessage({from:id}) },
+    pulse: () => { if (!host && !document.hidden) link.postMessage({}) },
   }
-  const heartbeat = setInterval(() => channel.postMessage({from:id}), 10000)
+  const heartbeat = setInterval(() => link.postMessage({}), 10000)
   function close() {
     if (socket.readyState === 3) return
     socket.readyState = 3
     clearInterval(heartbeat)
     window.removeEventListener('pagehide', close, true)
     if (host) host.drop(id)
-    else channel.postMessage({from:id, closing:true})
+    else link.postMessage({closing:true})
     if (localSeat === id) localSeat = null
+    link.close()
     channel.close()
   }
   window.addEventListener('pagehide', close, true)
@@ -106,14 +113,19 @@ export function openFileDuel() {
     if (data.stopped) {
       close()
       socket.onclose?.()
-    } else if (data.to === id) socket.onmessage?.({data:data.data})
+    }
+  }
+  link.onmessage = ({data}) => {
+    if (data.connected) {
+      socket.readyState = 1
+      socket.onopen?.()
+    } else socket.onmessage?.({data:data.data})
   }
   navigator.locks.request(channelKey, {ifAvailable:true}, lock => {
     if (socket.readyState === 3) return
     if (lock) host = startHost()
     localSeat = id
-    socket.readyState = 1
-    socket.onopen?.()
+    channel.postMessage({connect:id})
     if (lock) return host.lifetime
   }).catch(() => {
     close()

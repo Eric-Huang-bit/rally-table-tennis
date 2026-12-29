@@ -234,7 +234,7 @@ export function createHallUI({ send, close, play, logout }) {
   function update(data) {
     if (!profile) return
     if (data.watchBreak && watching) {
-      $('watchStatus').textContent = '局分 ' + data.watchBreak.join('∶') + ' · 等待下一局 BP'
+      $('watchStatus').textContent = '局分 ' + data.watchBreak.join('∶') + ' · 等待下一局'
     }
     if (data.watching) {
       dialog.close()

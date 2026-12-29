@@ -196,10 +196,10 @@ export function duelUI({send,login,logout,roster,equipmentEditor,selectedAthlete
     if ((mine && lockPending==='character') || ready) lockPending=null
     picks.dataset.step=ready?'ready':mine?'equipment':'character'
     text('leftLock',progress(mine,ready))
-    text('rightLock',pair.bp ? progress(pair.bp.picks[1],rivalReady) : rivalReady?'已锁定':rivalLocked?'选装备':'选择角色')
+    text('rightLock',rivalReady?'已锁定':rivalLocked?'选装备':'选择角色')
     updateButtons()
     if (!mine) return
-    text('lobbyTitle',ready?'准备就绪':'选择本局装备')
+    text('lobbyTitle',ready?'准备就绪':pair.bp && !pair.bp.scores.length?'选择阵容共用装备':'选择本局装备')
     if (ready) status(rivalReady?'双方即将亮相…':'已锁定，等待对手一起亮相…')
     else status('本局装备不会更改主菜单的配置。')
     if (firstPick) {
@@ -211,12 +211,9 @@ export function duelUI({send,login,logout,roster,equipmentEditor,selectedAthlete
     pair.bp=bp
     if (bp.stage === 'equipment') {
       screen('pick',mode(pair))
-      choose(bp.picks[0])
-      const rival=$('duelRival').parentElement
-      rival.classList.remove('unpicked')
-      rival.style.setProperty('--portrait','url("assets/'+bp.picks[1]+'.webp")')
+      choose(bp.selected)
       picks.dataset.step='character'
-      locks(bp.picks,[false,false],true)
+      locks([bp.selected],[false,false],true)
       const until=performance.now()+bp.seconds*1000
       const remaining=()=>{
         const left=Math.max(0,Math.ceil((until-performance.now())/1000))
@@ -231,9 +228,14 @@ export function duelUI({send,login,logout,roster,equipmentEditor,selectedAthlete
       draft.update(bp)
       return
     }
-    screen('bp',bp.stage==='ban'?'每人暗禁 1 人 · 撞禁算 1 人 · 仅本局生效':
-      '实时选人 · 本局角色不可相同 · 自己用过的角色不可再选')
-    text('lobbyTitle',mode(pair))
+    const rules = {
+      ban:'双方各暗禁 1 人 · 撞禁算 1 人 · '+(bp.bestOf===5?'前四局生效':'整场生效'),
+      pick:'轮流选人 · 每次确认 1 人 · 双方阵容不重复',
+      order:'点击两张卡片交换出场顺序 · 对手和观众看不到你的排序',
+      decider:'局分 2 ∶ 2 · 全部角色可选 · 允许重复和同角色对阵',
+    }
+    screen('bp',rules[bp.stage])
+    text('lobbyTitle','BO'+bp.bestOf+' · '+({ban:'赛前禁用',pick:'轮流选人',order:'保密排阵',decider:'决胜局盲选'})[bp.stage])
     timer=draft.open(pair)
   }
   function paired(data) {
@@ -263,8 +265,8 @@ export function duelUI({send,login,logout,roster,equipmentEditor,selectedAthlete
   function update(data,g) {
     if(data.profile) {
       me=data.profile
-      // An older server ignores bestOf and would silently queue a single game.
-      $('ratedFormats').hidden=data.rankedBP!==true
+      // Earlier hosts use an incompatible per-game draft or ignore bestOf.
+      $('ratedFormats').hidden=data.rankedBP!==2
       if ($('ratedFormats').hidden) {
         bestOf=1
         text('rankedFormatHint','按实力匹配 · 计入积分')
@@ -286,7 +288,7 @@ export function duelUI({send,login,logout,roster,equipmentEditor,selectedAthlete
       else status(data.notice)
     }
     if(data.queued) {
-      const label=data.bestOf?'全局 BP · BO'+data.bestOf:data.rated?'排位赛':'随机匹配'
+      const label=data.bestOf?'全局 BP · BO'+data.bestOf:data.rated?'单局排位赛':'随机匹配'
       screen('queue', fromDisk ? '等待第二个窗口选择「'+label+'」…'
         : data.rated?label+' · 正在寻找实力接近的对手…':'随机匹配 · 正在寻找在线球友…')
       const start=Date.now()
@@ -304,11 +306,19 @@ export function duelUI({send,login,logout,roster,equipmentEditor,selectedAthlete
     if(data.paired)paired(data.paired)
     if(data.bp && pair?.bp)showDraft(data.bp)
     if(data.series && g?.rated) {
+      if (pair?.bp) pair.bp=data.series
       g.series=data.series
       g.bpDeadline=performance.now()+data.series.breakTime*1000
+      if (data.rivalForfeit) {
+        clearInterval(timer)
+        equipmentEditor.closePick()
+        lobby.close()
+        Object.assign(g,{winner:1,cause:'中途退出',rivalForfeit:true,disconnected:true,voted:false,requested:false})
+      }
     }
     if(data.locked)locks(data.locked,data.equipmentLocked,data.rivalLocked)
     if(data.showdown && pair) {
+      if (pair.bp) pair.serve=data.showdown.serve
       screen('showdown','双方已锁定角色和装备。')
       reveal(data.showdown,pair)
     }
@@ -353,7 +363,8 @@ export function duelUI({send,login,logout,roster,equipmentEditor,selectedAthlete
     for (const item of formats) item.setAttribute('aria-pressed', String(item===option))
     text('rankedFormatHint', bestOf===1 ? '按实力匹配 · 计入积分' :
       (bestOf===3?'三局两胜':'五局三胜')+' · 各禁 1 人')
-    status(bestOf===1?'单局盲选 · 11 分制':'每局各暗禁 1 人，同局不能同角色，自己用过的角色不可再选。')
+    status(bestOf===1?'单局盲选 · 11 分制':bestOf===3?'赛前各禁 1 人，轮流各选 3 人，再保密排阵。':
+      '赛前各禁 1 人，轮流各选 4 人并保密排阵。2∶2 时全角色盲选，可重复。')
   }
   $('findRated').onclick=()=>{if(pending())send('queue','rated',null,bestOf)}
   $('createRoom').onclick=()=>{if(pending())send('create')}

@@ -8,6 +8,7 @@ import { trialClient } from './trial-client.mjs'
 const entry = new URL('../index.html', import.meta.url).href
 const sukuna = process.argv.includes('--sukuna')
 const checkShots = sukuna || process.argv.includes('--striker')
+const bp = process.argv.includes('--bp')
 const browser = await chromium.launch({
   channel: 'chrome',
   args: ['--enable-unsafe-swiftshader', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'],
@@ -24,6 +25,20 @@ try {
   const pages = []
   for (const name of names) {
     const page = await context.newPage()
+    if (bp && pages.length) {
+      // Inspect arrivals before the guest's socket can filter other recipients.
+      await page.addInitScript(() => {
+        window.incoming = []
+        window.BroadcastChannel = class extends BroadcastChannel {
+          constructor(name) {
+            super(name)
+            this.addEventListener('message', ({data}) => {
+              if (data.packet || data.data) window.incoming.push(JSON.parse(data.packet ?? data.data))
+            })
+          }
+        }
+      })
+    }
     pages.push(page)
     page.on('pageerror', e => errors.push(e.message))
     page.on('websocket', socket => errors.push('Unexpected WebSocket ' + socket.url()))
@@ -37,17 +52,53 @@ try {
     await page.waitForSelector('#findRated')
     assert.equal(await page.innerText('#profileName'), name)
     assert.match(await page.innerText('#profileRating'), /1500/)
+    if (bp) await page.click('[data-best-of="3"]')
   }
 
   const [host, guest] = pages
   await host.click('#findRated')
   await host.waitForSelector('#queueTime')
   await guest.click('#findRated')
-  for (const [page, id] of [[host, sukuna ? 'sukuna' : checkShots ? 'striker' : 'heart'], [guest, 'waixie']]) {
-    await page.click('#pickCharacter')
-    await page.click('[data-profile="' + id + '"]')
-    await page.click('#useCharacter')
-    await lockPicks(page)
+  if (bp) {
+    const teams = [['heart','ma','liuge'], ['waixie','fan','captain']]
+    const card = id => '[data-bp-id="'+id+'"]'
+    for (const page of pages) {
+      await page.click(card('gojo'))
+      await page.click('#bpConfirm')
+    }
+    await host.waitForSelector('#bpDraft[data-stage=pick]')
+    const first = await host.isEnabled(card('ma')) ? 0 : 1
+    for (let turn=0;turn<6;turn++) {
+      const seat = first ^ turn%2
+      await pages[seat].click(card(teams[seat][Math.floor(turn/2)]))
+      await pages[seat].click('#bpConfirm')
+    }
+    for (const [seat,page] of pages.entries()) {
+      await page.waitForSelector('#bpDraft[data-stage=order]')
+      const initial = await page.locator('#bpGrid button').first().getAttribute('data-bp-id')
+      if (initial!==teams[seat][0]) {
+        await page.click(card(initial))
+        await page.click(card(teams[seat][0]))
+      }
+      await page.click('#bpConfirm')
+    }
+    for (const page of pages) {
+      await page.click('#equipmentMenu[open] #saveEquipment')
+      await page.click('#lockEquipment')
+    }
+    const messages = await guest.evaluate(()=>window.incoming)
+    assert.ok(messages.some(m=>m.bp?.order))
+    for (const m of messages) {
+      assert.ok(!m.op, 'guest received another player’s outgoing packet')
+      if (m.bp?.order) assert.deepEqual(m.bp.order.slice().sort(),teams[1].slice().sort())
+    }
+  } else {
+    for (const [page, id] of [[host, sukuna ? 'sukuna' : checkShots ? 'striker' : 'heart'], [guest, 'waixie']]) {
+      await page.click('#pickCharacter')
+      await page.click('[data-profile="' + id + '"]')
+      await page.click('#useCharacter')
+      await lockPicks(page)
+    }
   }
   await Promise.all(pages.map(async page => {
     await page.waitForSelector('#lobby[data-screen="showdown"] #showdown')

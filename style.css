@@ -4856,7 +4856,7 @@ html body #replayDialog[open] {
   html body #homeMenu .home-rail button { min-width:30px; width:30px; padding:0 }
 }
 
-/* Ranked series and the simultaneous ban / pick screen. */
+/* Ranked series, alternating picks and private lineup. */
 #ratedFormats { display:grid; grid-template-columns:.7fr 1fr 1fr; gap:4px; margin:0 0 8px }
 #ratedFormats button { height:38px; padding:0 3px; font-size:14px; white-space:nowrap; color:#bbd3ee; background:#122a45 }
 #ratedFormats button[aria-pressed=true] { background:#31462a; color:var(--lime); border-color:var(--lime) }
@@ -4883,11 +4883,13 @@ html body #replayDialog[open] {
 #bpGrid button:not([data-state=""]) img { filter:grayscale(1) brightness(.38) }
 #bpGrid button span:not(:empty) { position:absolute; bottom:25%; background:#18283fed; padding:3px 6px; font-weight:800; color:#c2d0df; font-size:13px }
 #bpGrid button[data-state$="禁用"] span { color:#ff9889; background:#551e27e6 }
-#bpGrid button[data-state$="锁定"] span { color:var(--lime) }
-#bpGrid button[data-state$="预选"] img { filter:none }
-#bpGrid button[data-state="我方预选"] span { color:#081627; background:var(--lime) }
-#bpGrid button[data-state="对手预选"] { outline:2px solid #ffa178; outline-offset:-2px }
-#bpGrid button[data-state="对手预选"] span,#bpGrid button[data-state="对手锁定"] span { color:#29120d; background:#ffb38a }
+#bpGrid button:is([data-state="我方已选"],[data-state="我方锁定"]) span { color:#081627; background:var(--lime) }
+#bpGrid button[data-state="对手已选"] span { color:#29120d; background:#ffb38a }
+#bpDraft[data-stage=order] #bpGrid { grid-template-columns:repeat(var(--slots),minmax(0,1fr)) }
+#bpDraft[data-stage=order] #bpGrid img { filter:none }
+#bpDraft[data-stage=order] #bpGrid button span { top:4px; left:4px; bottom:auto; color:var(--lime); border-radius:3px }
+#bpDraft[data-stage=order] #bpGrid > * { height:clamp(106px,32dvh,190px) }
+#bpOpposition { margin-top:8px; color:#ffbf9b; font-size:14px; line-height:1.3 }
 .bp-clock { flex-direction:column; color:var(--accent); border:1px solid #466585; background:#08162b }
 .bp-clock b { font:italic 900 clamp(23px,5vh,40px)/1.1 system-ui; font-variant-numeric:tabular-nums }
 .bp-clock.urgent b { color:#ff8070 }
@@ -4897,6 +4899,10 @@ html body #replayDialog[open] {
 #bpConfirm { flex:none; min-width:140px; background:var(--accent); color:#081627; font-weight:900; border:none }
 #bpConfirm:disabled { background:#2b405d; color:#cbddf5 }
 @media (max-width:539px) {
+  #bpDraft[data-stage=order] #bpGrid { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  #bpDraft[data-stage=order] #bpGrid > * { height:clamp(78px,15dvh,136px) }
+  #bpDraft[data-stage=order] #bpGrid .bp-clock:last-child:nth-child(odd) { grid-column:1/-1; height:54px; flex-direction:row; gap:8px }
+  .bp-sides { font-size:13px; gap:6px }
   #bpGrid { grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px }
   #bpGrid button,.bp-clock { height:clamp(68px,15vh,108px) }
   #bpGrid button b,#bpTurn { font-size:14px }
@@ -4926,4 +4932,5 @@ html body #replayDialog[open] {
   #bpTurn { font-size:14px }
   #bpConfirm { height:38px; font-size:15px }
   #bpDraft .bp-footer small { margin-top:1px; font-size:11px }
+  #bpOpposition { margin-top:5px; font-size:12px }
 }

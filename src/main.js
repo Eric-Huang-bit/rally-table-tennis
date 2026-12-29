@@ -1457,14 +1457,19 @@ function showResult(g) {
   set('nextRival', g.rated ? '继续排位' : '换个对手')
   if (between) {
     const seconds = Math.max(0, Math.ceil((g.bpDeadline - performance.now()) / 1000))
-    set('reason',(g.requested?'对手已就绪 · ':'') + seconds + ' 秒后自动进入下一局禁选')
+    set('reason',(g.requested?'对手已就绪 · ':'') + seconds + ' 秒后按排阵自动开局')
     $('rematch').disabled = !!g.voted
-    set('rematch',g.voted?'等待对手':'下一局 BP')
+    set('rematch',g.voted?'等待对手':'准备下一局')
     $('rankRetry').hidden = true
     return
   }
   if (g.rated) {
     const r = g.ratingResult
+    if (g.rivalForfeit) {
+      set('resultTitle', '你赢了！')
+      $('resultMine').classList.add('won')
+      $('resultTheirs').classList.remove('won')
+    }
     set('resultStage', g.series.bestOf > 1 ? '全局 BP · BO' + g.series.bestOf + ' · 全场结束'
       : offlineSolo ? '本机排位 · 本局结束' : '联机排位 · 本局结束')
     set('ratingChange', !r ? '积分结算中…' : r.error ? '积分未能保存，本场不计分'
